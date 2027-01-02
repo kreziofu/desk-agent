@@ -491,8 +491,8 @@ class Talk:
 
 
 def call_claude(model, system, prompt, tools="", cwd=None, effort="medium", talk=None, images=()):
-    """images: (media type, base64) pairs the model sees with the prompt.
-    One isolated call: no CLAUDE.md, no plugins, no memory, and no history except that of talk."""
+    """One isolated call: no CLAUDE.md, no plugins, no memory, and no history except that of talk.
+    images: (media type, base64) pairs the model sees with the prompt."""
     # Never the bare name: Windows would then also look for it in the current folder, the project.
     program = find_program("claude") or os.path.join(os.sep, "not-found", "claude")
     command = [program, "-p", "--model", model, "--safe-mode",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With Claude Code, the thinker can look at pictures in the project (`LOOK`), at most four a step.
 - Code about passwords or credentials, such as `password_validation.py`, is now searched and edited.
   Before, any file with such a word in its name was left out, and a search could report that no line
   matched. Code files named just `secrets.py`, `credentials.py` and the like are still left out, and

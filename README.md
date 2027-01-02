@@ -31,6 +31,10 @@ and pays little for it again. If there are more than about five minutes between 
 conversation gets long, it starts afresh from its notepad, a list of what was done and its desk, which
 then has a fixed size. With every other service each step is such a fresh start.
 
+With Claude Code the thinker can also look at pictures in the project (PNG, JPEG, GIF, WebP), such as
+a drawing to build from or a rendering of its own result. This lets it see; in small 3D-modelling
+trials it did not make it more accurate than plain Claude Code.
+
 ## Benchmark results
 
 Unless a table says otherwise: Claude Opus + Claude Haiku against plain Claude Code on Opus, in US
