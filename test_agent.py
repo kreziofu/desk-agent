@@ -1,4 +1,5 @@
 """Offline tests: the models are faked, so these cost nothing."""
+import json
 import os
 import sys
 import tempfile
@@ -91,7 +92,7 @@ class ConversationTest(unittest.TestCase):
         self.assertNotIn("TASK", second)
         self.assertIn("1| B = 1", second)
         self.assertNotIn("B = 1", third)
-        self.assertEqual(self.fake.systems[0], agent.CHAT_SYSTEM)
+        self.assertEqual(self.fake.systems[0], agent.CHAT_SYSTEM + agent.LOOK_SYSTEM)
         self.assertEqual(self.fake.went_on, [False, True, True])
 
     def test_its_own_edit_is_not_sent_back(self):
@@ -212,6 +213,50 @@ class ProofTest(unittest.TestCase):
         why = agent.locate(["a", "b", "a"], ["a"], ["c"], "are missing")[3]
         self.assertIn("occur 2 times, at lines 1, 3", why)
         self.assertIsNone(agent.locate(["  a", "    a"], ["a"], ["c"], "are missing")[0])
+
+
+class PictureTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "app.py").write_text(CODE)
+        (self.root / "part.png").write_bytes(b"picture")
+
+    def go(self, *replies, **kw):
+        fake, seen = Fake(*replies), []
+
+        def llm(model, system, prompt, images=None):
+            if system not in (scout.SYSTEM, agent.OUTPUT_SYSTEM):
+                seen.append(images)
+            return fake(model, system, prompt)
+        agent.run(self.root, "x", llm=llm, **kw)
+        return fake, seen
+
+    def test_the_picture_goes_with_the_next_message_only(self):
+        fake, seen = self.go("LOOK: part.png\nDONE: early", "NOTE: a cube", "DONE: ok", sees=True)
+        self.assertEqual(seen, [None, [("image/png", "cGljdHVyZQ==")], None])
+        self.assertIn("LOOK part.png: picture 1", fake.prompts[1])
+
+    def test_what_cannot_be_shown_is_said(self):
+        fake, seen = self.go("LOOK: ../x.png\nLOOK: app.py\nLOOK: none.png", "DONE: ok", sees=True)
+        self.assertEqual(seen, [None, None])
+        for said in ("outside the project", "only .png", "no such file"):
+            self.assertIn(said, fake.prompts[1])
+
+    def test_a_thinker_that_cannot_see_is_not_offered_it(self):
+        fake, seen = self.go("LOOK: part.png", "DONE: ok")
+        self.assertNotIn("LOOK", fake.systems[0])
+        self.assertEqual(seen, [None, None])
+
+    def test_the_picture_reaches_claude_as_a_message(self):
+        answer = '{"type": "system"}\n{"type": "result", "result": "a cube"}\n'
+        with mock.patch.object(q.subprocess, "run", return_value=mock.Mock(stdout=answer)) as ran:
+            text, _ = q.call_claude("m", "s", "What is it?", images=[("image/png", "AA==")])
+        self.assertEqual(text, "a cube")
+        self.assertIn("stream-json", ran.call_args.args[0])
+        content = json.loads(ran.call_args.kwargs["input"])["message"]["content"]
+        self.assertEqual([one["type"] for one in content], ["image", "text"])
 
 
 class AgentTest(unittest.TestCase):

@@ -20,6 +20,7 @@ exact command runs whenever the agent asks for it. Files are changed without ask
 originals are copied to .quotegate/backup in the project first.
 """
 import argparse
+import base64
 import difflib
 import json
 import os
@@ -58,6 +59,15 @@ RUN_SECONDS = 300
 OUTPUT_CHARS = 3000         # longer command output goes through Haiku
 OUTPUT_TAIL = 15            # last lines of a long output, always shown
 OUTPUT_LINE = 300           # characters of one output line
+PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+            ".webp": "image/webp"}
+PICTURE_BYTES = 3_500_000   # the service takes 5 MB, and base64 adds a third
+MAX_PICTURES = 4            # per step
+LOOK_SYSTEM = f"""
+
+You can see pictures. This action is one more, counted with FIND and the others:
+LOOK: file   (a {', '.join(ext[1:] for ext in PICTURES)} file in the project; you get the picture with your next message, and only that one, so NOTE what you saw if you need it later)
+Look when the task is about how something looks or its shape and a picture would show a mistake that numbers would miss. A picture costs money, so one that shows several views is better than several. To see something that has no picture yet, have your CHECK script save one in the project, then LOOK in the same reply, and delete it when you are done."""
 PROSE = {".md", ".txt", ".rst"}  # no command can check these
 CHECKERS = {"python": ".py", "node": ".js"}  # what can run a CHECK script
 SHELL = "cmd.exe on Windows" if os.name == "nt" else "sh"
@@ -158,7 +168,7 @@ OUTPUT_SYSTEM = (
     "useful first: errors, failures, what the task asks about). Reply LINES: none if nothing is."
 )
 
-HEAD = re.compile(r"^(FIND|SHOW|GREP|RUN|CHECK|EDIT|CREATE|DROP|NOTE|DONE IF PASS|DONE):[ \t]*(.*)$")
+HEAD = re.compile(r"^(FIND|SHOW|GREP|LOOK|RUN|CHECK|EDIT|CREATE|DROP|NOTE|DONE IF PASS|DONE):[ \t]*(.*)$")
 TALK_HEAD = re.compile(HEAD.pattern.replace("(FIND", "(SAY|ASK|PLAN|FIND"))
 
 
@@ -192,7 +202,7 @@ def parse(reply, talk=None):
             drops.append(rest)
         elif kind == "NOTE":
             notes += [rest] if rest else []
-        elif kind in ("FIND", "SHOW", "GREP", "RUN") or (kind, rest.lower()) == ("CHECK", "again"):
+        elif kind in ("FIND", "SHOW", "GREP", "LOOK", "RUN") or (kind, rest.lower()) == ("CHECK", "again"):
             actions += [(kind, rest, None, None)] if rest else []
         else:
             if (kind, rest.lower()) == ("CHECK", "edit"):
@@ -788,6 +798,24 @@ def show(project, desk, text, fresh):
     return "\n".join(said) or "(SHOW needs file:start-end)"
 
 
+def look(files, name, pictures):
+    """Take a picture file of the project into the next message. Returns what happened."""
+    path = files.target(name)
+    if not path:
+        return REFUSED
+    if path.suffix.lower() not in PICTURES:
+        return f"not shown: only {', '.join(PICTURES)}"
+    if not path.is_file():
+        return "not shown: no such file"
+    if path.stat().st_size > PICTURE_BYTES:
+        return f"not shown: over {PICTURE_BYTES:,} bytes; save a smaller one"
+    if len(pictures) >= MAX_PICTURES:
+        return f"not shown: at most {MAX_PICTURES} pictures a step"
+    rel = path.relative_to(files.root).as_posix()
+    pictures.append((rel, (PICTURES[path.suffix.lower()], base64.b64encode(path.read_bytes()).decode())))
+    return f"picture {len(pictures)} of this message"
+
+
 def ask_user(command):
     print(f"\nThe agent wants to run, in the project folder:\n  {command}")
     if not (sys.stdin and sys.stdin.isatty()):  # an app keeps the pipe open: input() would never end
@@ -841,9 +869,11 @@ def next_message(problems, lines, results, last, talk="", others=""):
 
 def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_cost=None,
         model=loop.BOSS_MODEL, session=None, say=lambda text: None, allowed=None,
-        job=None, chat=None):
+        job=None, chat=None, sees=None):
     """job: a people.Job if a person may talk with the agent; without it nothing is asked or kept.
     chat: a quotegate.Talk if the steps are to be one conversation; without it each is a fresh call."""
+    sees = chat is not None if sees is None else sees  # a conversation means the thinker is a Claude model
+    pictures = []  # what the thinker asked to LOOK at, for its next message
     began, times, ask_model = time.monotonic(), [], llm
 
     def llm(who_model, instructions, prompt, *more, **named_more):  # the same call, timed
@@ -866,6 +896,8 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
     files = Files(job.root if job else root, job)
     project = loop.Project(files.root)
     system, earlier = CHAT_SYSTEM if chat else SYSTEM, ""
+    if sees:
+        system += LOOK_SYSTEM
     if allowed:  # one command that runs without asking, only if it is written exactly like this
         system += ONE_COMMAND.format(command=allowed)
     if confirm is None:  # nobody can answer: say so first, or Opus pays to write checks that never run
@@ -903,6 +935,7 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
         """One step: the next message of the conversation if there is one to go on with, or else a fresh
         start with the task and the desk."""
         nonlocal given, heard_before
+        shown = {"images": [one for _, one in pictures]} if pictures else {}
         heard = (job.talk() if job else "", people.others(
             job.home, job.data["id"], {*desk.held, *files.edited, *files.created}) if job else "")
         if chat and chat.goes_on():
@@ -916,7 +949,7 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
             prompt = next_message(problems + short, news.text(project), results, last,
                                   *(now if now != before else "" for now, before in zip(heard, heard_before)))
             try:
-                answer = llm(model, system, prompt, talk=chat)
+                answer = llm(model, system, prompt, talk=chat, **shown)
             except (RuntimeError, subprocess.TimeoutExpired):  # start afresh, once
                 problems.extend(short)
             else:
@@ -929,7 +962,7 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
                              last, *heard)
         if chat:
             chat.start_afresh()
-        answer = llm(model, system, prompt, **({"talk": chat} if chat else {}))
+        answer = llm(model, system, prompt, **({"talk": chat} if chat else {}), **shown)
         given, heard_before = Desk(), heard
         given.held = {rel: set(numbers) for rel, numbers in desk.held.items()}
         return prompt, answer
@@ -995,6 +1028,7 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
                     desk.drop(project.real_path(text))
             problems += project.note(notepad, notes, NOTE_CHARS)
             fresh = set()
+            pictures.clear()  # they were in the message just answered
             clean = not any(p.startswith(("EDIT", "CREATE")) for p in problems)
 
             outputs, codes, changed = [], [], clean  # changed: every edit so far was made
@@ -1008,11 +1042,11 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
                         clean = changed = False
                         left_out.append(f"{kind} {argument}"[:80])
                         continue
-                if hold and kind not in ("FIND", "SHOW", "GREP"):
+                if hold and kind not in ("FIND", "SHOW", "GREP", "LOOK"):
                     clean = changed = False
                     outputs.append(f"{kind} {argument}: not carried out, the user must agree to a PLAN first")
                     continue
-                if job and kind not in ("FIND", "SHOW", "GREP"):
+                if job and kind not in ("FIND", "SHOW", "GREP", "LOOK"):
                     job.look()
                 if kind == "FIND":
                     clean = False
@@ -1040,6 +1074,12 @@ def run(root, task, llm=q.call_claude, confirm=ask_user, steps=MAX_STEPS, max_co
                     tell(f"  searched for: {argument[:100]}")
                     outputs.append(f"GREP {argument}\n" + grep(project, argument))
                     log.append(f"- GREP {argument[:80]}")
+                elif kind == "LOOK":
+                    clean = False
+                    happened = look(files, argument, pictures) if sees else "you cannot see pictures"
+                    tell(f"  looked at {argument[:100]}")
+                    outputs.append(f"LOOK {argument}: {happened}")
+                    log.append(f"- LOOK {argument[:80]}: {happened}")
                 elif kind == "RUN":
                     clean = False
                     codes.append((argument, None))

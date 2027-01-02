@@ -490,8 +490,9 @@ class Talk:
         self.start_afresh()
 
 
-def call_claude(model, system, prompt, tools="", cwd=None, effort="medium", talk=None):
-    """One isolated call: no CLAUDE.md, no plugins, no memory, and no history except that of talk."""
+def call_claude(model, system, prompt, tools="", cwd=None, effort="medium", talk=None, images=()):
+    """images: (media type, base64) pairs the model sees with the prompt.
+    One isolated call: no CLAUDE.md, no plugins, no memory, and no history except that of talk."""
     # Never the bare name: Windows would then also look for it in the current folder, the project.
     program = find_program("claude") or os.path.join(os.sep, "not-found", "claude")
     command = [program, "-p", "--model", model, "--safe-mode",
@@ -511,20 +512,29 @@ def call_claude(model, system, prompt, tools="", cwd=None, effort="medium", talk
                if not name.startswith("DISABLE_PROMPT_CACHING")}
         env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "5m"  # an hour costs more to write than it saves here
         cwd = talk.folder
+    sent = prompt
+    if images:  # pictures go in only as a stream of messages, and the answer then comes back as one
+        command[command.index("--output-format") + 1] = "stream-json"
+        command += ["--input-format", "stream-json", "--verbose"]
+        content = [{"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}
+                   for kind, data in images]
+        sent = json.dumps({"type": "user", "message": {
+            "role": "user", "content": content + [{"type": "text", "text": prompt}]}}) + "\n"
     # a second try of a conversation could put the same message in it twice; the caller starts afresh
     tries = 1 if talk and talk.id else 2
     began = time.monotonic()
     for attempt in range(1, tries + 1):
         with tempfile.TemporaryDirectory() as empty:
             try:
-                done = subprocess.run(command, input=prompt, capture_output=True, text=True,
+                done = subprocess.run(command, input=sent, capture_output=True, text=True,
                                       encoding="utf-8", cwd=cwd or empty, timeout=900, env=env)
             except FileNotFoundError:
                 if find_program("claude"):
                     raise  # something else is missing
                 raise RuntimeError(f"claude call failed: {NO_CLAUDE}") from None
         try:
-            data = json.loads(done.stdout)
+            data = json.loads(done.stdout.strip().splitlines()[-1] if images and done.stdout.strip()
+                              else done.stdout)
             if not data.get("is_error"):
                 break
             problem = str(data.get("result"))
