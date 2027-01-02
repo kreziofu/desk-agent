@@ -224,6 +224,9 @@ Plain Claude Code was Opus 5.6 as before. Both sides ran at the same time, two t
   only those that start with `python`, how to read and edit files, and where to put a scratch script.
   It had 4 commands refused. desk-agent's text was not changed, and it had 38 refused, 29 of them
   on two SymPy tasks that it still fixed. The first run had 155 for plain and 11 for desk-agent.
+- Afterwards `bench/swebench.py` got a paragraph for both sides on which commands run. With it, and a
+  slightly newer desk-agent, `sphinx-8548` was run three more times and fixed all three, with no
+  command refused. The table keeps the run above.
 - The two runs share almost all their tasks, so do not add them up.
 - Three tasks failed the check on this machine before any model saw them: `pylint-4551`,
   `sphinx-11510` and `xarray-3993`.

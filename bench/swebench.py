@@ -460,7 +460,10 @@ def prompt(inst):
     system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
     return (f"You are fixing an issue in the {name_of(inst)} project; its source is in this folder. It runs on "
             f"Python {python_for(inst)} on {system}, and `python` is already set up with what it needs, so do not "
-            f"install packages. Tests run with: {hint}\nChange the project's source so that the issue below is "
+            f"install packages. Tests run with: {hint}\n"
+            "Only commands that start with `python` or `python3` run: no shell loops, `cd` or other programs. "
+            "Several test files can go into one command. Read and edit files with your own tools, and put a "
+            "scratch script in this folder and delete it when done.\nChange the project's source so that the issue below is "
             "solved and existing behaviour keeps working. Nobody can answer questions.\n\nISSUE:\n"
             + inst["problem_statement"])
 
